@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Fake docker for the tests. State lives in $FAKE; every call is appended to $FAKE/calls.
+# Containers are directories $FAKE/c/<service> with files id, image, status and, optionally, pid.
+set -u
+printf 'docker %s\n' "$*" >>"$FAKE/calls"
+c=$FAKE/c
+get() { cat "$c/$1/$2" 2>/dev/null; }
+svc_of() { local d; for d in "$c"/*; do [ "$(cat "$d/id")" = "$1" ] && { basename "$d"; return; }; done; return 1; }
+
+render() { # <service> <go template>
+  local s=$1 t=$2
+  t=${t//'{{json .Name}}'/\"/proj-$s-1\"}
+  t=${t//'{{json .Id}}'/\"$(get "$s" id)\"}
+  t=${t//'{{json .Config.Image}}'/\"$(get "$s" image)\"}
+  t=${t//'{{json .State.Status}}'/\"$(get "$s" status)\"}
+  t=${t//'{{json .State.OOMKilled}}'/false}
+  t=${t//'{{json .RestartCount}}'/0}
+  t=${t//'{{json .State.ExitCode}}'/0}
+  t=${t//'{{json .HostConfig.Memory}}'/0}
+  t=$(sed 's/{{json [^}]*}}/"x"/g' <<<"$t")
+  t=${t//'{{.State.Pid}}'/$(get "$s" pid || echo 4242)}
+  case "$t" in *'{{'*) echo "fake docker: unknown template $t" >&2; exit 9 ;; esac
+  printf '%s\n' "$t"
+}
+
+case "$1" in
+  port) echo 127.0.0.1:32768 ;;
+  stats) case "$*" in *--format*) echo "proj-validator-1 9.5GiB / 31GiB" ;; *) echo "NAME MEM"; echo "proj-validator-1 9.5GiB / 31GiB" ;; esac ;;
+  inspect) s=$(svc_of "$4") || exit 1; render "$s" "$3" ;;
+  logs) s=$(svc_of "${!#}") || exit 1; cat "$FAKE/log.$s" 2>/dev/null ;;
+  ps) # filters by label
+    for a in "$@"; do case "$a" in *service=*) s=${a##*=} ;; esac; done
+    case "$*" in *"project=proj"*) get "$s" id ;; esac ;;
+  *) echo "fake docker: unknown command $1" >&2; exit 9 ;;
+esac

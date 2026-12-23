@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Fake node RPC. The chain moves one block per system_syncState call.
+set -u
+body=
+while [ $# -gt 0 ]; do case "$1" in -d) body=$2; shift 2 ;; *) shift ;; esac; done
+[ ! -s "$FAKE/opt/rpc_down" ] || exit 7
+b=$(cat "$FAKE/block")
+case "$(jq -r .method <<<"$body")" in
+  system_syncState) b=$((b + 1)); echo "$b" >"$FAKE/block"; r="{\"startingBlock\":1,\"currentBlock\":$b,\"highestBlock\":$b}" ;;
+  system_health) r='{"peers":12,"isSyncing":false,"shouldHavePeers":true}' ;;
+  system_version) r='"1.1.0-aaaaaaaaaaa"' ;;
+  chain_getFinalizedHead) r="\"0x$(printf '%064x' "$b")\"" ;;
+  chain_getHeader) r="{\"parentHash\":\"0x$(printf '%064x' 7)\",\"number\":\"$(printf '0x%x' "$b")\"}" ;;
+  *) exit 9 ;;
+esac
+echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":$r}"
